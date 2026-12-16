@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Superseded by ADR-0006 for the UI/control language; the driver boundary remains future work
 
 ## Date
 
