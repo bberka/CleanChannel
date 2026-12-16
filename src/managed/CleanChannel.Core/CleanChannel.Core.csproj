@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <RootNamespace>CleanChannel.Core</RootNamespace>
-    <AssemblyName>CleanChannel.Core</AssemblyName>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\CleanChannel.Contracts\CleanChannel.Contracts.csproj" />
-  </ItemGroup>
-</Project>
