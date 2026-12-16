@@ -11,7 +11,7 @@ use serde::Deserialize;
 #[derive(Clone)]
 pub struct CleanChannelMcp {
     core: Core,
-    #[expect(dead_code, reason = "tool_handler macro accesses this router field")]
+    #[cfg_attr(not(test), expect(dead_code, reason = "tool_handler macro accesses this router field"))]
     tool_router: ToolRouter<Self>,
 }
 impl CleanChannelMcp {
