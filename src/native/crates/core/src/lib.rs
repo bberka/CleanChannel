@@ -98,18 +98,12 @@ fn default_shortcuts() -> BTreeMap<String, String> {
     ])
 }
 fn normalize_executable(value: &str) -> String {
-    std::path::Path::new(value.trim())
+    let name = std::path::Path::new(value.trim())
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default()
-        .strip_suffix(".exe")
-        .unwrap_or_else(|| {
-            std::path::Path::new(value.trim())
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default()
-        })
-        .to_ascii_lowercase()
+        .to_ascii_lowercase();
+    name.strip_suffix(".exe").unwrap_or(&name).to_owned()
 }
 fn default_enabled() -> bool {
     true
