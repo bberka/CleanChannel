@@ -1,0 +1,15 @@
+[package]
+name = "cleanchannel-gpui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+cleanchannel-audio = { path = "../audio" }
+cleanchannel-automation = { path = "../automation" }
+cleanchannel-control = { path = "../control" }
+cleanchannel-core = { path = "../core" }
+gpui.workspace = true
+gpui_platform.workspace = true
+tokio.workspace = true
