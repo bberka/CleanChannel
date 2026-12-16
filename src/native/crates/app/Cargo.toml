@@ -1,0 +1,11 @@
+[package]
+name = "cleanchannel-gpui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+cleanchannel-core = { path = "../core" }
+gpui.workspace = true
+gpui_platform.workspace = true
