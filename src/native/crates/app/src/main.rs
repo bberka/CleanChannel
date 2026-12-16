@@ -74,6 +74,7 @@ impl AppView {
         let eq_low = channel.eq.clone();
         let eq_mid = channel.eq.clone();
         let eq_high = channel.eq.clone();
+        let volume_down_id = channel.id.clone();
         let volume_label = format!("{:.0}%", channel.volume * 100.0);
         div()
             .flex()
@@ -147,6 +148,30 @@ impl AppView {
                                     .bg(rgb(ACCENT))
                                     .rounded_full(),
                             ),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("volume-down-{volume_down_id}")))
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(BORDER))
+                            .cursor_pointer()
+                            .child("-10%")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let current = this
+                                    .core
+                                    .snapshot()
+                                    .settings
+                                    .channels
+                                    .get(&volume_down_id)
+                                    .map(|channel| channel.volume)
+                                    .unwrap_or_default();
+                                let _ = this
+                                    .core
+                                    .set_volume(&volume_down_id, (current - 0.1).max(0.));
+                                cx.notify();
+                            })),
                     )
                     .child(
                         div()
