@@ -68,6 +68,10 @@ The operating mode that does not depend on CleanChannel virtual endpoints.
 
 The operating mode that provides CleanChannel virtual render and capture endpoints.
 
+## Current MVP boundary
+
+The repository currently implements the Rust/GPUI Lite-mode physical-endpoint host. Channel processing is exercised by an audible per-channel test tone and an opt-in default-microphone preview; arbitrary application audio capture, virtual endpoints, audio-session verification, and forced endpoint assignment are not implemented yet. Profile automation in Lite mode changes the whole channel bus and can therefore affect everything sharing that physical output.
+
 ## Product principles
 
 - Local audio must continue to work when account services are unavailable.

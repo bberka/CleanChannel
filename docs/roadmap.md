@@ -6,17 +6,21 @@ Each phase must leave a working, honestly documented build.
 
 - [x] Replace the Avalonia control-plane demo with a Rust workspace.
 - [x] Persistent Sound, Chat, Game, and Mic channel settings.
-- [ ] GPUI desktop and CLI, loopback HTTP API, and MCP control boundary (integration pending).
-- [ ] System-wide full-mute and full-off/restore shortcuts (integration pending).
-- [x] Focused-executable profile selection.
-- [ ] Physical output enumeration and real WASAPI processing (verification pending).
-- [ ] Audible per-channel gain/mute/EQ validation on hardware.
-- [ ] Microphone capture and safe sidetone.
-- [ ] Device disconnect/reconnect recovery.
-- [ ] GPUI tray, single-instance, and close-to-tray behavior.
-- [ ] Live multi-process synchronization between CLI and a running desktop.
+- [x] Native GPUI desktop.
+- [x] CLI, loopback HTTP API, and MCP stdio control boundary.
+- [x] System-wide full-mute and full-off/restore shortcuts.
+- [x] Focused-executable profile selection and live auto-EQ swap.
+- [x] Physical output/input enumeration and physical WASAPI output stream.
+- [x] Per-channel test tone through gain, mute, and three-band EQ.
+- [x] Opt-in default-microphone preview implementation.
+- [x] Cross-process control via atomic TOML reload (last-write-wins).
+- [x] Device-unavailable retry path in the audio monitor.
+- [ ] Human listening validation of tone/EQ and live device unplug/replug check.
+- [ ] Safe sidetone and microphone noise processing.
+- [ ] GPUI tray, close-to-tray, and single desktop instance UI.
+- [ ] Transactional daemon IPC and concurrent-writer conflict handling.
 
-Checkpoint: a user can process physical audio and control the same running application through the desktop, CLI, API, agents, and shortcuts.
+Checkpoint: users can control physical-endpoint channel processing from the desktop, CLI, HTTP API, MCP, and shortcuts, with focused profiles swapping EQ automatically.
 
 ## Full-mode endpoint spike
 
@@ -31,9 +35,10 @@ Rust/GPUI does not replace this Windows driver work.
 ## Channels and verification
 
 - [ ] Stable virtual channel-slot pool and user-defined mappings.
+- [ ] Application/system audio capture into channel buses.
 - [ ] Audio-session endpoint verification (`WrongEndpoint`, `WaitingForAudio`, and `EndpointUnavailable`).
 - [ ] Best-effort application endpoint assignment with manual instructions.
-- [ ] Focused-profile scopes and explicit restore policies.
+- [ ] Focused-profile scopes, restore policies, and application verification.
 - [ ] Initial Discord and game verification targets.
 
 ## Product baseline

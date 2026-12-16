@@ -1,6 +1,6 @@
 //! Small shared operations used by more than one control surface.
 
-use cleanchannel_core::{Core, CoreError, EqSettings};
+use cleanchannel_core::{ChannelSettings, Core, CoreError, EqSettings, Profile};
 use serde::Deserialize;
 
 /// A partial EQ update merged onto a channel's current EQ settings.
@@ -63,6 +63,106 @@ pub fn normalize_output(raw: Option<&str>) -> Option<String> {
     } else {
         Some(value.to_owned())
     }
+}
+
+/// Parameters for creating or updating a profile from CLI/MCP flags.
+#[derive(Clone, Debug, Default)]
+pub struct ProfileUpdate {
+    pub id: String,
+    pub name: Option<String>,
+    pub executable: Option<String>,
+    pub priority: Option<i32>,
+    pub channel: Option<String>,
+    pub volume: Option<f32>,
+    pub low_gain_db: Option<f32>,
+    pub mid_gain_db: Option<f32>,
+    pub high_gain_db: Option<f32>,
+    /// `None` keeps the existing output, `Some(None)` clears it.
+    pub output: Option<Option<String>>,
+}
+
+/// Create or update a profile, preserving unspecified fields.
+pub fn upsert_profile(core: &Core, update: ProfileUpdate) -> Result<Profile, CoreError> {
+    let snapshot = core.snapshot();
+    let existing = snapshot.settings.profiles.get(&update.id).cloned();
+    let has_audio_changes = update.channel.is_some()
+        || update.volume.is_some()
+        || update.low_gain_db.is_some()
+        || update.mid_gain_db.is_some()
+        || update.high_gain_db.is_some()
+        || update.output.is_some();
+    let mut channels = existing
+        .as_ref()
+        .map(|profile| profile.channels.clone())
+        .unwrap_or_default();
+
+    if has_audio_changes {
+        let channel_id = update
+            .channel
+            .clone()
+            .or_else(|| {
+                existing
+                    .as_ref()
+                    .and_then(|profile| profile.channels.keys().next().cloned())
+            })
+            .unwrap_or_else(|| "sound".into());
+        let live = snapshot
+            .settings
+            .channels
+            .get(&channel_id)
+            .cloned()
+            .ok_or_else(|| CoreError::UnknownChannel(channel_id.clone()))?;
+        let mut target = channels
+            .get(&channel_id)
+            .cloned()
+            .unwrap_or(ChannelSettings {
+                volume: live.volume,
+                muted: live.muted,
+                eq: live.eq,
+                output: live.output,
+            });
+        if let Some(volume) = update.volume {
+            target.volume = volume;
+        }
+        if let Some(low) = update.low_gain_db {
+            target.eq.low_gain_db = low;
+        }
+        if let Some(mid) = update.mid_gain_db {
+            target.eq.mid_gain_db = mid;
+        }
+        if let Some(high) = update.high_gain_db {
+            target.eq.high_gain_db = high;
+        }
+        if let Some(output) = update.output {
+            target.output = normalize_output(output.as_deref());
+        }
+        channels.insert(channel_id, target);
+    }
+
+    let profile = Profile {
+        id: update.id.clone(),
+        name: update
+            .name
+            .or_else(|| existing.as_ref().map(|profile| profile.name.clone()))
+            .unwrap_or_else(|| update.id.clone()),
+        executable: match update.executable {
+            Some(value) => normalize_output(Some(&value)),
+            None => existing
+                .as_ref()
+                .and_then(|profile| profile.executable.clone()),
+        },
+        priority: update
+            .priority
+            .or_else(|| existing.as_ref().map(|profile| profile.priority))
+            .unwrap_or(0),
+        enabled: existing
+            .as_ref()
+            .map(|profile| profile.enabled)
+            .unwrap_or(true),
+        channels,
+    };
+    core.set_profile(profile.clone())?;
+    Ok(profile)
 }
 
 /// Map a core error to a stable machine-readable code and message.

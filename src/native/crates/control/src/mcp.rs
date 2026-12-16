@@ -1,5 +1,5 @@
 //! Model Context Protocol server over stdio.
-use crate::ops::{apply_eq_patch, normalize_output, EqPatch};
+use crate::ops::{apply_eq_patch, normalize_output, upsert_profile, EqPatch, ProfileUpdate};
 use cleanchannel_core::Core;
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -11,15 +11,22 @@ use serde::Deserialize;
 #[derive(Clone)]
 pub struct CleanChannelMcp {
     core: Core,
-    #[cfg_attr(not(test), expect(dead_code, reason = "tool_handler macro accesses this router field"))]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "tool_handler macro accesses this router field")
+    )]
     tool_router: ToolRouter<Self>,
 }
+
 impl CleanChannelMcp {
     pub fn new(core: Core) -> Self {
         Self {
             core,
             tool_router: Self::tool_router(),
         }
+    }
+    fn refresh(&self) {
+        let _ = self.core.reload_if_changed();
     }
     fn snapshot(&self) -> String {
         serde_json::to_string_pretty(&self.core.snapshot())
@@ -58,6 +65,24 @@ pub struct Enabled {
 pub struct ProfileId {
     pub id: String,
 }
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ToneInput {
+    pub channel: Option<String>,
+}
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ProfileSave {
+    pub id: String,
+    pub name: Option<String>,
+    pub executable: Option<String>,
+    pub priority: Option<i32>,
+    pub channel: Option<String>,
+    pub volume: Option<f32>,
+    pub low_gain_db: Option<f32>,
+    pub mid_gain_db: Option<f32>,
+    pub high_gain_db: Option<f32>,
+    pub output: Option<String>,
+    pub clear_output: Option<bool>,
+}
 
 fn invalid(error: impl std::fmt::Display) -> ErrorData {
     ErrorData::invalid_params(error.to_string(), None)
@@ -67,13 +92,20 @@ fn invalid(error: impl std::fmt::Display) -> ErrorData {
 impl CleanChannelMcp {
     #[tool(description = "Read CleanChannel channels, runtime, and profile state")]
     fn state(&self) -> String {
+        self.refresh();
         self.snapshot()
+    }
+    #[tool(description = "Enumerate physical WASAPI input and output devices")]
+    fn devices(&self) -> Result<String, ErrorData> {
+        let devices = cleanchannel_audio::enumerate_devices().map_err(invalid)?;
+        serde_json::to_string_pretty(&devices).map_err(invalid)
     }
     #[tool(description = "Set a channel volume from 0.0 to 1.0")]
     fn set_volume(
         &self,
         Parameters(request): Parameters<ChannelVolume>,
     ) -> Result<String, ErrorData> {
+        self.refresh();
         self.core
             .set_volume(&request.channel, request.volume)
             .map_err(invalid)?;
@@ -81,6 +113,7 @@ impl CleanChannelMcp {
     }
     #[tool(description = "Mute or unmute a channel")]
     fn set_mute(&self, Parameters(request): Parameters<ChannelMute>) -> Result<String, ErrorData> {
+        self.refresh();
         self.core
             .set_mute(&request.channel, request.muted)
             .map_err(invalid)?;
@@ -91,6 +124,7 @@ impl CleanChannelMcp {
         &self,
         Parameters(request): Parameters<ChannelOutput>,
     ) -> Result<String, ErrorData> {
+        self.refresh();
         self.core
             .set_output(
                 &request.channel,
@@ -101,6 +135,7 @@ impl CleanChannelMcp {
     }
     #[tool(description = "Update enabled, low, mid, or high EQ values for a channel")]
     fn set_eq(&self, Parameters(request): Parameters<ChannelEq>) -> Result<String, ErrorData> {
+        self.refresh();
         apply_eq_patch(
             &self.core,
             &request.channel,
@@ -116,11 +151,13 @@ impl CleanChannelMcp {
     }
     #[tool(description = "Set full mute for every processed channel")]
     fn full_mute(&self, Parameters(request): Parameters<Enabled>) -> Result<String, ErrorData> {
+        self.refresh();
         self.core.set_full_mute(request.enabled).map_err(invalid)?;
         Ok(self.snapshot())
     }
     #[tool(description = "Turn all audio off or restore audio")]
     fn full_off(&self, Parameters(request): Parameters<Enabled>) -> Result<String, ErrorData> {
+        self.refresh();
         self.core.set_full_off(request.enabled).map_err(invalid)?;
         Ok(self.snapshot())
     }
@@ -129,7 +166,62 @@ impl CleanChannelMcp {
         &self,
         Parameters(request): Parameters<ProfileId>,
     ) -> Result<String, ErrorData> {
+        self.refresh();
         self.core.activate_profile(&request.id).map_err(invalid)?;
+        Ok(self.snapshot())
+    }
+    #[tool(description = "Create or update a profile and optional channel/EQ values")]
+    fn save_profile(
+        &self,
+        Parameters(request): Parameters<ProfileSave>,
+    ) -> Result<String, ErrorData> {
+        self.refresh();
+        let output = if request.clear_output.unwrap_or(false) {
+            Some(None)
+        } else {
+            request.output.map(|value| normalize_output(Some(&value)))
+        };
+        upsert_profile(
+            &self.core,
+            ProfileUpdate {
+                id: request.id,
+                name: request.name,
+                executable: request.executable,
+                priority: request.priority,
+                channel: request.channel,
+                volume: request.volume,
+                low_gain_db: request.low_gain_db,
+                mid_gain_db: request.mid_gain_db,
+                high_gain_db: request.high_gain_db,
+                output,
+            },
+        )
+        .map_err(invalid)?;
+        Ok(self.snapshot())
+    }
+    #[tool(description = "Remove a saved profile by ID")]
+    fn remove_profile(
+        &self,
+        Parameters(request): Parameters<ProfileId>,
+    ) -> Result<String, ErrorData> {
+        self.refresh();
+        self.core.remove_profile(&request.id).map_err(invalid)?;
+        Ok(self.snapshot())
+    }
+    #[tool(description = "Start a test tone on sound/chat/game or stop it with null")]
+    fn set_tone(&self, Parameters(request): Parameters<ToneInput>) -> Result<String, ErrorData> {
+        self.refresh();
+        self.core
+            .set_test_channel(request.channel)
+            .map_err(invalid)?;
+        Ok(self.snapshot())
+    }
+    #[tool(description = "Enable or disable opt-in microphone preview")]
+    fn mic_preview(&self, Parameters(request): Parameters<Enabled>) -> Result<String, ErrorData> {
+        self.refresh();
+        self.core
+            .set_preview_mic(request.enabled)
+            .map_err(invalid)?;
         Ok(self.snapshot())
     }
 }
@@ -165,6 +257,7 @@ mod tests {
             .collect::<Vec<_>>();
         for name in [
             "state",
+            "devices",
             "set_volume",
             "set_mute",
             "set_output",
@@ -172,6 +265,10 @@ mod tests {
             "full_mute",
             "full_off",
             "apply_profile",
+            "save_profile",
+            "remove_profile",
+            "set_tone",
+            "mic_preview",
         ] {
             assert!(names.contains(&name.to_owned()));
         }

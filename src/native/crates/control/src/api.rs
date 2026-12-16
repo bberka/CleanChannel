@@ -31,6 +31,10 @@ pub fn router(core: Core) -> Router {
         .route("/v1/full-mute", post(set_full_mute))
         .route("/v1/full-off", post(set_full_off))
         .route("/v1/profiles/{id}/apply", post(apply_profile))
+        .route("/v1/profiles", post(save_profile))
+        .route("/v1/devices", get(list_devices))
+        .route("/v1/tone", post(set_tone))
+        .route("/v1/mic-preview", post(set_mic_preview))
         .with_state(core)
 }
 
@@ -121,6 +125,7 @@ async fn set_volume(
         Ok(value) => value,
         Err(rejection) => return json_error(rejection),
     };
+    let _ = core.reload_if_changed();
     match core.set_volume(&id, request.volume) {
         Ok(()) => Json(core.snapshot()).into_response(),
         Err(error) => core_error_response(&error),
@@ -142,6 +147,7 @@ async fn set_mute(
         Ok(value) => value,
         Err(rejection) => return json_error(rejection),
     };
+    let _ = core.reload_if_changed();
     match core.set_mute(&id, request.muted) {
         Ok(()) => Json(core.snapshot()).into_response(),
         Err(error) => core_error_response(&error),
@@ -165,6 +171,7 @@ async fn set_output(
         Err(rejection) => return json_error(rejection),
     };
     let output = normalize_output(request.output.as_deref());
+    let _ = core.reload_if_changed();
     match core.set_output(&id, output) {
         Ok(()) => Json(core.snapshot()).into_response(),
         Err(error) => core_error_response(&error),
@@ -182,6 +189,7 @@ async fn set_eq(
         Ok(value) => value,
         Err(rejection) => return json_error(rejection),
     };
+    let _ = core.reload_if_changed();
     match apply_eq_patch(&core, &id, patch) {
         Ok(()) => Json(core.snapshot()).into_response(),
         Err(error) => core_error_response(&error),
@@ -235,6 +243,7 @@ async fn set_full_mute(
         Ok(value) => value,
         Err(message) => return error_response(StatusCode::BAD_REQUEST, "invalid_request", message),
     };
+    let _ = core.reload_if_changed();
     match core.set_full_mute(value) {
         Ok(()) => Json(core.snapshot()).into_response(),
         Err(error) => core_error_response(&error),
@@ -254,6 +263,7 @@ async fn set_full_off(
         Ok(value) => value,
         Err(message) => return error_response(StatusCode::BAD_REQUEST, "invalid_request", message),
     };
+    let _ = core.reload_if_changed();
     match core.set_full_off(value) {
         Ok(()) => Json(core.snapshot()).into_response(),
         Err(error) => core_error_response(&error),
@@ -261,7 +271,76 @@ async fn set_full_off(
 }
 
 async fn apply_profile(State(core): State<Core>, Path(id): Path<String>) -> Response {
+    let _ = core.reload_if_changed();
     match core.activate_profile(&id) {
+        Ok(()) => Json(core.snapshot()).into_response(),
+        Err(error) => core_error_response(&error),
+    }
+}
+
+async fn list_devices() -> Response {
+    match cleanchannel_audio::enumerate_devices() {
+        Ok(devices) => Json(devices).into_response(),
+        Err(error) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "device_error",
+            error.to_string(),
+        ),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToneRequest {
+    channel: Option<String>,
+}
+
+async fn set_tone(
+    State(core): State<Core>,
+    payload: Result<Json<ToneRequest>, JsonRejection>,
+) -> Response {
+    let Json(request) = match payload {
+        Ok(value) => value,
+        Err(rejection) => return json_error(rejection),
+    };
+    let _ = core.reload_if_changed();
+    match core.set_test_channel(request.channel) {
+        Ok(()) => Json(core.snapshot()).into_response(),
+        Err(error) => core_error_response(&error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MicPreviewRequest {
+    enabled: bool,
+}
+
+async fn set_mic_preview(
+    State(core): State<Core>,
+    payload: Result<Json<MicPreviewRequest>, JsonRejection>,
+) -> Response {
+    let Json(request) = match payload {
+        Ok(value) => value,
+        Err(rejection) => return json_error(rejection),
+    };
+    let _ = core.reload_if_changed();
+    match core.set_preview_mic(request.enabled) {
+        Ok(()) => Json(core.snapshot()).into_response(),
+        Err(error) => core_error_response(&error),
+    }
+}
+
+async fn save_profile(
+    State(core): State<Core>,
+    payload: Result<Json<cleanchannel_core::Profile>, JsonRejection>,
+) -> Response {
+    let Json(profile) = match payload {
+        Ok(value) => value,
+        Err(rejection) => return json_error(rejection),
+    };
+    let _ = core.reload_if_changed();
+    match core.set_profile(profile) {
         Ok(()) => Json(core.snapshot()).into_response(),
         Err(error) => core_error_response(&error),
     }

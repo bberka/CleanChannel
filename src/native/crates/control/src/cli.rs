@@ -1,7 +1,7 @@
 //! Command-line interface for the CleanChannel control plane.
 
 use crate::load_core;
-use crate::ops::{apply_eq_patch, normalize_output, EqPatch};
+use crate::ops::{apply_eq_patch, normalize_output, upsert_profile, EqPatch, ProfileUpdate};
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
 use cleanchannel_core::Core;
@@ -27,7 +27,7 @@ pub struct Cli {
 pub enum Command {
     /// Print the current shared state as JSON.
     Status,
-    /// Physical device enumeration is owned by the audio engine crate.
+    /// Enumerate physical WASAPI input and output devices.
     Devices,
     /// Set a channel volume in 0.0..=1.0.
     Volume {
@@ -63,13 +63,13 @@ pub enum Command {
         #[arg(long)]
         enabled: Option<bool>,
         /// Low-band gain in dB (-24..=24).
-        #[arg(long, alias = "low")]
+        #[arg(long, alias = "low", allow_hyphen_values = true)]
         low_gain_db: Option<f32>,
         /// Mid-band gain in dB (-24..=24).
-        #[arg(long, alias = "mid")]
+        #[arg(long, alias = "mid", allow_hyphen_values = true)]
         mid_gain_db: Option<f32>,
         /// High-band gain in dB (-24..=24).
-        #[arg(long, alias = "high")]
+        #[arg(long, alias = "high", allow_hyphen_values = true)]
         high_gain_db: Option<f32>,
     },
     /// Set the system-wide full-mute state.
@@ -95,7 +95,22 @@ pub enum Command {
         #[command(subcommand)]
         command: ProfileCommand,
     },
-    /// Serve the loopback-only HTTP API.
+    /// Start an audible test oscillator on a channel, or stop it with --off.
+    Tone {
+        channel: Option<String>,
+        #[arg(long, conflicts_with = "channel")]
+        off: bool,
+    },
+    /// Enable or disable opt-in microphone preview to the mic channel output.
+    MicPreview {
+        #[arg(
+            default_value_t = true,
+            default_missing_value = "true",
+            num_args = 0..=1
+        )]
+        enabled: bool,
+    },
+    /// Serve the loopback HTTP API, physical audio engine, and automation.
     Serve,
     /// Serve MCP over stdio.
     Mcp,
@@ -105,6 +120,32 @@ pub enum Command {
 pub enum ProfileCommand {
     /// Activate a profile by id.
     Apply { id: String },
+    /// Create or update a profile, optionally with channel/EQ values.
+    Save {
+        id: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        executable: Option<String>,
+        #[arg(long)]
+        priority: Option<i32>,
+        #[arg(long)]
+        channel: Option<String>,
+        #[arg(long)]
+        volume: Option<f32>,
+        #[arg(long, alias = "low", allow_hyphen_values = true)]
+        low_gain_db: Option<f32>,
+        #[arg(long, alias = "mid", allow_hyphen_values = true)]
+        mid_gain_db: Option<f32>,
+        #[arg(long, alias = "high", allow_hyphen_values = true)]
+        high_gain_db: Option<f32>,
+        #[arg(long, conflicts_with = "clear_output")]
+        output: Option<String>,
+        #[arg(long)]
+        clear_output: bool,
+    },
+    /// Remove a profile by id.
+    Remove { id: String },
 }
 
 /// Convert CLI EQ flags into a partial EQ patch.
@@ -138,9 +179,9 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
         Command::Status => print_snapshot(&core)?,
         Command::Devices => {
-            anyhow::bail!(
-                "audio device enumeration is not part of the control plane; the audio engine owns physical WASAPI devices"
-            );
+            let devices = cleanchannel_audio::enumerate_devices()
+                .context("physical device enumeration failed")?;
+            println!("{}", serde_json::to_string_pretty(&devices)?);
         }
         Command::Volume { channel, volume } => {
             core.set_volume(&channel, volume)
@@ -191,15 +232,88 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
             core.set_full_off(off)?;
             print_snapshot(&core)?;
         }
-        Command::Profile {
-            command: ProfileCommand::Apply { id },
-        } => {
-            core.activate_profile(&id)
-                .with_context(|| format!("failed to activate profile `{id}`"))?;
+        Command::Tone { channel, off } => {
+            let target = if off {
+                None
+            } else {
+                Some(channel.ok_or_else(|| anyhow::anyhow!("specify a channel or --off"))?)
+            };
+            core.set_test_channel(target)
+                .context("failed to update test tone")?;
             print_snapshot(&core)?;
         }
+        Command::MicPreview { enabled } => {
+            core.set_preview_mic(enabled)?;
+            print_snapshot(&core)?;
+        }
+        Command::Profile { command } => match command {
+            ProfileCommand::Apply { id } => {
+                core.activate_profile(&id)
+                    .with_context(|| format!("failed to activate profile `{id}`"))?;
+                print_snapshot(&core)?;
+            }
+            ProfileCommand::Save {
+                id,
+                name,
+                executable,
+                priority,
+                channel,
+                volume,
+                low_gain_db,
+                mid_gain_db,
+                high_gain_db,
+                output,
+                clear_output,
+            } => {
+                let output = if clear_output {
+                    Some(None)
+                } else {
+                    output.map(|value| normalize_output(Some(&value)))
+                };
+                upsert_profile(
+                    &core,
+                    ProfileUpdate {
+                        id: id.clone(),
+                        name,
+                        executable,
+                        priority,
+                        channel,
+                        volume,
+                        low_gain_db,
+                        mid_gain_db,
+                        high_gain_db,
+                        output,
+                    },
+                )
+                .with_context(|| format!("failed to save profile `{id}`"))?;
+                print_snapshot(&core)?;
+            }
+            ProfileCommand::Remove { id } => {
+                core.remove_profile(&id)
+                    .with_context(|| format!("failed to remove profile `{id}`"))?;
+                print_snapshot(&core)?;
+            }
+        },
         Command::Serve => {
-            crate::api::serve(core).await?;
+            let engine = cleanchannel_audio::AudioEngine::new(core.clone());
+            let audio_started = match engine.start() {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::warn!(%error, "audio engine unavailable; serving control plane only");
+                    core.set_audio_state(false, format!("Audio unavailable: {error}"));
+                    false
+                }
+            };
+            let automation = cleanchannel_automation::Automation::new(core.clone());
+            if let Err(error) = automation.start() {
+                tracing::warn!(%error, "automation unavailable");
+            }
+            let result = crate::api::serve(core.clone()).await;
+            automation.stop();
+            if audio_started {
+                engine.stop();
+            }
+            result?;
         }
         Command::Mcp => {
             crate::mcp::serve_stdio(core).await?;
@@ -323,5 +437,43 @@ mod tests {
         let result =
             Cli::try_parse_from(["cleanchannel", "output", "sound", "Speakers", "--clear"]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn parses_negative_eq_gains_for_eq_and_profiles() {
+        match parse(&["eq", "sound", "--mid", "-2.5"]).command {
+            Command::Eq { mid_gain_db, .. } => assert_eq!(mid_gain_db, Some(-2.5)),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        match parse(&[
+            "profile",
+            "save",
+            "game",
+            "--channel",
+            "sound",
+            "--low",
+            "-3",
+            "--mid",
+            "-2",
+            "--high",
+            "4",
+        ])
+        .command
+        {
+            Command::Profile {
+                command:
+                    ProfileCommand::Save {
+                        low_gain_db,
+                        mid_gain_db,
+                        high_gain_db,
+                        ..
+                    },
+            } => {
+                assert_eq!(low_gain_db, Some(-3.0));
+                assert_eq!(mid_gain_db, Some(-2.0));
+                assert_eq!(high_gain_db, Some(4.0));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 }
