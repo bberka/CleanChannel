@@ -37,6 +37,10 @@ pub struct Profile {
     pub id: String,
     pub name: String,
     pub executable: Option<String>,
+    #[serde(default)]
+    pub priority: i32,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
     pub channels: BTreeMap<String, ChannelSettings>,
 }
 
@@ -92,6 +96,23 @@ fn default_shortcuts() -> BTreeMap<String, String> {
         ("full_mute".into(), "CTRL+SHIFT+M".into()),
         ("full_off".into(), "CTRL+SHIFT+O".into()),
     ])
+}
+fn normalize_executable(value: &str) -> String {
+    std::path::Path::new(value.trim())
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .strip_suffix(".exe")
+        .unwrap_or_else(|| {
+            std::path::Path::new(value.trim())
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+        })
+        .to_ascii_lowercase()
+}
+fn default_enabled() -> bool {
+    true
 }
 fn default_automation() -> bool {
     true
@@ -309,20 +330,23 @@ impl Core {
         if !changed || !self.settings.read().automation {
             return Ok(false);
         }
-        let name = executable.unwrap_or_default().to_ascii_lowercase();
-        let next = self
-            .settings
-            .read()
-            .profiles
-            .iter()
-            .filter(|(_, profile)| {
-                profile
-                    .executable
-                    .as_ref()
-                    .is_some_and(|exe| exe.to_ascii_lowercase() == name)
-            })
-            .max_by_key(|(_, profile)| &profile.name)
-            .map(|(id, _)| id.clone());
+        let name = executable
+            .as_deref()
+            .map(normalize_executable)
+            .unwrap_or_default();
+        let next =
+            self.settings
+                .read()
+                .profiles
+                .iter()
+                .filter(|(_, profile)| {
+                    profile.enabled
+                        && profile.executable.as_deref().is_some_and(|exe| {
+                            !name.is_empty() && normalize_executable(exe) == name
+                        })
+                })
+                .max_by_key(|(_, profile)| profile.priority)
+                .map(|(id, _)| id.clone());
         match next {
             Some(id) if self.settings.read().active_profile.as_deref() != Some(&id) => {
                 self.activate_profile(&id)?;
@@ -369,6 +393,8 @@ mod tests {
                 id: "game".into(),
                 name: "Game".into(),
                 executable: Some("game.exe".into()),
+                priority: 0,
+                enabled: true,
                 channels: BTreeMap::from([("sound".into(), sound)]),
             },
         );
